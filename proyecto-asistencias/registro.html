@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.5, user-scalable=yes">
+    <title>Registro de Asistencia - Alumno (Firebase)</title>
+    <!-- Firebase SDK -->
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+    <style>
+        /* Mismo estilo que tenías - lo compacto por brevedad, mantenlo igual */
+        * { margin:0; padding:0; box-sizing:border-box; font-family:'Segoe UI',sans-serif; }
+        body { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); min-height:100vh; display:flex; justify-content:center; align-items:center; padding:20px; }
+        .register-container { background:white; border-radius:30px; padding:40px; max-width:500px; width:100%; box-shadow:0 30px 60px rgba(0,0,0,0.3); }
+        h1 { color:#2c3e50; font-size:28px; text-align:center; }
+        .code-input { font-size:32px; text-align:center; letter-spacing:10px; font-weight:bold; padding:15px; border:3px solid #e0e7ed; border-radius:15px; }
+        .btn-register { width:100%; padding:18px; background: linear-gradient(135deg,#667eea 0%,#764ba2 100%); color:white; border:none; border-radius:15px; font-size:18px; font-weight:600; cursor:pointer; }
+        .btn-search { width:100%; padding:15px; background:#2c3e50; color:white; border:none; border-radius:15px; }
+        .message { padding:15px; border-radius:12px; margin-top:20px; display:none; }
+        .success-message { background:#d4edda; color:#155724; }
+        .error-message { background:#f8d7da; color:#721c24; }
+        .info-box { background:#f8fafc; border-left:6px solid #667eea; padding:20px; margin-top:30px; border-radius:15px; }
+    </style>
+</head>
+<body>
+    <div class="register-container">
+        <h1>📝 REGISTRO DE ASISTENCIA</h1>
+        <p style="color:#7f8c8d; text-align:center; margin-bottom:30px;">Escanea el QR o ingresa el código de 4 dígitos</p>
+
+        <!-- Paso 1: Ingresar código -->
+        <div id="step1">
+            <div style="background:linear-gradient(135deg,#667eea 0%,#764ba2 100%); padding:30px; border-radius:20px; text-align:center; color:white; margin-bottom:25px;">
+                <h2>🔢 CÓDIGO DEL GRUPO</h2>
+            </div>
+            <div class="form-group">
+                <label>Código de 4 dígitos</label>
+                <input type="text" id="groupCode" class="code-input" placeholder="1234" maxlength="4" inputmode="numeric">
+            </div>
+            <button class="btn-search" onclick="buscarGrupo()">🔍 BUSCAR GRUPO</button>
+            <div id="quickCodeInfo" style="margin-top:20px; padding:15px; background:#f1c40f; border-radius:15px; display:none;"></div>
+        </div>
+
+        <!-- Paso 2: Formulario de asistencia -->
+        <div id="step2" style="display:none;">
+            <div id="groupInfo" style="background:#e8f4fd; padding:20px; border-radius:15px; margin-bottom:25px;"></div>
+            <div class="form-group">
+                <label>👤 Apellido Paterno</label>
+                <input type="text" id="apellidoPaterno" placeholder="Ej. García" autocomplete="off">
+            </div>
+            <div class="form-group">
+                <label>👤 Apellido Materno</label>
+                <input type="text" id="apellidoMaterno" placeholder="Ej. López" autocomplete="off">
+            </div>
+            <div class="form-group">
+                <label>👤 Nombre(s)</label>
+                <input type="text" id="nombres" placeholder="Ej. Juan Carlos" autocomplete="off">
+            </div>
+            <button class="btn-register" onclick="registrarAsistencia()" id="btnRegistro">✅ REGISTRAR MI ASISTENCIA</button>
+            <button class="btn-search" onclick="volverABuscar()" style="background:#95a5a6; margin-top:15px;">🔄 Buscar otro grupo</button>
+        </div>
+
+        <div id="successMessage" class="message success-message">✅ ¡Asistencia registrada!</div>
+        <div id="errorMessage" class="message error-message">❌ Error</div>
+        <div id="infoMessage" class="message" style="background:#fff3cd; color:#856404;">ℹ️</div>
+
+        <div class="info-box">
+            <strong>📌 Instrucciones:</strong> Ingresa tus APELLIDOS primero. El código QR es válido solo por 1 minuto.
+        </div>
+    </div>
+
+    <script>
+        // ============================================
+        // CONFIGURACIÓN FIREBASE - ¡MISMA QUE EN INDEX!
+        // ============================================
+        const firebaseConfig = {
+            apiKey: "AIzaSyABC123...",           // ← COPIA LA MISMA CONFIGURACIÓN
+            authDomain: "sistema-asistencias-maestro.firebaseapp.com",
+            projectId: "sistema-asistencias-maestro",
+            storageBucket: "sistema-asistencias-maestro.appspot.com",
+            messagingSenderId: "1234567890",
+            appId: "1:1234567890:web:abcdef"
+        };
+
+        firebase.initializeApp(firebaseConfig);
+        const dbFirestore = firebase.firestore();
+
+        let grupoActual = null;
+
+        // ============================================
+        // BUSCAR GRUPO + VALIDAR QR NO EXPIRADO
+        // ============================================
+        window.onload = function() {
+            const urlParams = new URLSearchParams(window.location.search);
+            const code = urlParams.get('code');
+            const expires = urlParams.get('expires');
+            
+            if (code) {
+                document.getElementById('groupCode').value = code;
+                
+                // VALIDACIÓN CLAVE: ¿El QR ya expiró?
+                if (expires) {
+                    const now = new Date().getTime();
+                    if (now > parseInt(expires)) {
+                        mostrarInfo('⏰ Este código QR ya expiró (1 minuto). Solicita uno nuevo.');
+                        document.getElementById('quickCodeInfo').innerHTML = '⏰ QR EXPIRADO';
+                        document.getElementById('quickCodeInfo').style.display = 'block';
+                        return;
+                    }
+                }
+                
+                document.getElementById('quickCodeInfo').innerHTML = `📌 Código detectado: ${code}`;
+                document.getElementById('quickCodeInfo').style.display = 'block';
+                setTimeout(buscarGrupo, 500);
+            }
+        };
+
+        async function buscarGrupo() {
+            const code = document.getElementById('groupCode').value.trim();
+            if (!code || code.length !== 4) { mostrarError('❌ Código de 4 dígitos'); return; }
+
+            try {
+                // 1. Buscar grupo por código
+                const snapshot = await dbFirestore.collection('groups').where('code', '==', code).get();
+                if (snapshot.empty) { mostrarError('❌ Código incorrecto'); return; }
+                
+                const groupDoc = snapshot.docs[0];
+                grupoActual = { id: groupDoc.id, ...groupDoc.data() };
+                
+                // 2. Verificar si el QR sigue activo en Firestore
+                const qrDoc = await dbFirestore.collection('activeQR').doc(groupDoc.id).get();
+                if (!qrDoc.exists) {
+                    mostrarError('⏰ El código QR ya expiró. El maestro debe activar uno nuevo.');
+                    return;
+                }
+                
+                const qrData = qrDoc.data();
+                const now = firebase.firestore.Timestamp.now();
+                if (qrData.expiresAt.toDate() < now.toDate()) {
+                    mostrarError('⏰ QR expirado (más de 1 minuto). Solicita nuevo código.');
+                    return;
+                }
+
+                // Todo bien: mostrar grupo
+                mostrarGrupo(grupoActual);
+            } catch(e) { mostrarError('Error: ' + e.message); }
+        }
+
+        function mostrarGrupo(grupo) {
+            document.getElementById('step1').style.display = 'none';
+            document.getElementById('step2').style.display = 'block';
+            document.getElementById('groupInfo').innerHTML = `
+                <div style="text-align:center;">
+                    <h3 style="color:#2c3e50;">${grupo.name}</h3>
+                    <p style="color:#7f8c8d;">Maestro: ${grupo.teacherName || 'No especificado'}</p>
+                    <span style="background:#27ae60; color:white; padding:5px 15px; border-radius:20px;">👥 ${grupo.students.length} alumnos</span>
+                </div>`;
+            setTimeout(() => document.getElementById('apellidoPaterno').focus(), 300);
+        }
+
+        async function registrarAsistencia() {
+            if (!grupoActual) { mostrarError('❌ No hay grupo'); return; }
+            const apPaterno = document.getElementById('apellidoPaterno').value.trim();
+            const apMaterno = document.getElementById('apellidoMaterno').value.trim();
+            if (!apPaterno || !apMaterno) { mostrarError('❌ Ingresa apellidos'); return; }
+
+            const btn = document.getElementById('btnRegistro');
+            btn.disabled = true; btn.innerHTML = '⏳ REGISTRANDO...';
+
+            try {
+                // Obtener grupo actualizado desde Firestore
+                const groupRef = dbFirestore.collection('groups').doc(grupoActual.id);
+                const groupDoc = await groupRef.get();
+                if (!groupDoc.exists) { mostrarError('❌ Grupo no existe'); return; }
+                
+                const group = groupDoc.data();
+                const student = group.students.find(s => 
+                    s.name.toLowerCase().includes(apPaterno.toLowerCase()) && 
+                    s.name.toLowerCase().includes(apMaterno.toLowerCase())
+                );
+
+                if (!student) { mostrarError('❌ Alumno no encontrado'); return; }
+
+                // Verificar si ya registró hoy
+                const today = new Date().toISOString().split('T')[0];
+                if (student.attendanceHistory?.some(a => a.date.startsWith(today))) {
+                    mostrarInfo('ℹ️ Ya registraste hoy'); return;
+                }
+
+                // Actualizar contadores
+                student.attendances = (student.attendances || 0) + 1;
+                student.lastAttendance = new Date().toISOString();
+                if (!student.attendanceHistory) student.attendanceHistory = [];
+                student.attendanceHistory.push({ date: new Date().toISOString(), type: 'asistencia' });
+
+                // Guardar en Firestore
+                await groupRef.update({ students: group.students });
+
+                mostrarExito(`✅ Asistencia registrada, ${student.name.split(',')[0] || student.name}!`);
+                setTimeout(volverABuscar, 2000);
+            } catch(e) { mostrarError('Error: ' + e.message); }
+            finally { btn.disabled = false; btn.innerHTML = '✅ REGISTRAR MI ASISTENCIA'; }
+        }
+
+        function volverABuscar() {
+            grupoActual = null;
+            document.getElementById('step1').style.display = 'block';
+            document.getElementById('step2').style.display = 'none';
+            document.getElementById('groupCode').value = '';
+            document.getElementById('apellidoPaterno').value = '';
+            document.getElementById('apellidoMaterno').value = '';
+            document.getElementById('nombres').value = '';
+        }
+
+        function mostrarExito(m) { mostrarMensaje('successMessage', m); }
+        function mostrarError(m) { mostrarMensaje('errorMessage', m); }
+        function mostrarInfo(m) { mostrarMensaje('infoMessage', m); }
+        function mostrarMensaje(id, texto) {
+            const el = document.getElementById(id);
+            el.innerHTML = texto;
+            el.style.display = 'block';
+            setTimeout(() => el.style.display = 'none', 4000);
+        }
+
+        document.getElementById('groupCode').addEventListener('input', function(e) { this.value = this.value.replace(/[^0-9]/g, ''); });
+        document.getElementById('groupCode').addEventListener('keypress', function(e) { if(e.key === 'Enter') buscarGrupo(); });
+    </script>
+</body>
+</html>
